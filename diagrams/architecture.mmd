@@ -1,0 +1,34 @@
+%% MoodMatch 2.0 -- system architecture (matches the actual implementation)
+flowchart TD
+    HF[("HuggingFace<br/>spotify-tracks (114k)")] -->|scripts/download_data.py| CSV[/"spotify_tracks.csv<br/>(full, gitignored)<br/>or sample_tracks.csv (bundled)"/]
+    CSV -->|"data_loader.load_catalog()<br/>normalize + dedup"| CAT[("Catalog<br/>~80k unique songs")]
+
+    UP[/"Upload playlist CSV<br/>(Exportify / YT Takeout)"/] -->|"playlist.parse_playlist_csv()"| PL["title, artist"]
+    PL -->|"match_playlist_to_catalog()<br/>rapidfuzz"| MATCH{"in catalog?"}
+    CAT --> MATCH
+    MATCH -->|yes| POS["Positives<br/>(matched catalog rows)"]
+    MATCH -->|no| DROPU["Unmatched<br/>reported + skipped"]
+
+    subgraph EA["Engine A -- trained model"]
+        POS --> NEG["+ negative sampling (2.5x)"]
+        NEG --> FIT["StandardScaler + OneHot(genre)<br/>LogisticRegression (L2)"]
+        FIT --> RANKA["predict_proba over catalog<br/>-> rank top-k"]
+        FIT --> COEF["coef_ -> taste summary<br/>+ per-song why"]
+    end
+    CAT --> NEG
+
+    STEER[/"steer text (optional)"/] --> PROMPT
+    subgraph EB["Engine B -- Gemini (direct, NOT RAG)"]
+        PL --> PROMPT["prompt = playlist + steer"]
+        PROMPT --> GEM["Gemini Flash<br/>strict JSON [title, artist, reason]"]
+        GEM --> GROUND{"fuzzy-match<br/>to catalog?"}
+        GROUND -->|yes| KEEP["keep + attach audio features"]
+        GROUND -->|no| DROPG["drop + report count<br/>(grounding guardrail)"]
+    end
+    CAT --> GROUND
+
+    RANKA --> UI["Streamlit UI (app.py)<br/>Engine A | Engine B side-by-side<br/>+ agreement + holdout eval"]
+    COEF --> UI
+    KEEP --> UI
+
+    LEG[("songs.csv (18, legacy)")] -->|"recommender.py"| RULE["Rule-based baseline<br/>(CLI, kept for comparison)"]

@@ -1,126 +1,140 @@
-# 🎧 Model Card: Music Recommender Simulation
+# 🎧 Model Card: MoodMatch 2.0
 
-## 1. Model Name  
+## 1. Model name
 
-**MoodMatch 1.0**  
-
----
-
-## 2. Intended Use  
-
-Describe what your recommender is designed to do and who it is for. 
-
-Prompts:  
-
-- What kind of recommendations does it generate  
-- What assumptions does it make about the user  
-- Is this for real users or classroom exploration  
-
-This model suggests songs that match a person's taste. It takes a few simple preferences, like a favorite genre, a mood, and an energy level. It then returns a short list of top songs with reasons. It assumes the user can describe their taste with these labels. Since the provided data and scoring metrics are limited and simple, the program is intended for exploration and not real users.
+**MoodMatch 2.0** — a playlist-based music recommender with two independent engines
+(a trained model and an LLM), extending the rule-based **MoodMatch 1.0**.
 
 ---
 
-## 3. How the Model Works  
+## 2. Intended use
 
-Explain your scoring approach in simple language.  
-
-Prompts:  
-
-- What features of each song are used (genre, energy, mood, etc.)  
-- What user preferences are considered  
-- How does the model turn those into a score  
-- What changes did you make from the starter logic  
-
-Avoid code here. Pretend you are explaining the idea to a friend who does not program.
-
-The model looks at a few facts about each song. It uses the genre, the mood, and the energy level. It also checks if a song is acoustic. The user gives their favorite genre, mood, and target energy. The model then gives each song points for how well it matches. A genre match is worth the most, then mood, then how close the energy is. It adds up the points and shows the songs with the highest scores.
+MoodMatch 2.0 takes a user's playlist (uploaded as a CSV) and recommends songs they'd likely
+enjoy, showing two independent perspectives — an audio-feature model and an LLM — side by side
+with a short reason for each pick. It's built for **classroom exploration and portfolio
+demonstration**, not production: the catalog is a fixed public dataset, there are no user
+accounts, and it assumes the user can export a playlist to CSV.
 
 ---
 
-## 4. Data  
+## 3. How the model works
 
-Describe the dataset the model uses.  
+There are two engines plus the original rule baseline.
 
-Prompts:  
+- **Engine A (trained model).** It treats the songs in your playlist as "likes" and a random
+  sample of other songs as "dislikes," then trains a simple linear classifier (logistic
+  regression) on nine audio qualities — energy, danceability, acousticness, tempo, and so on —
+  plus the genre. Because the model is linear, its learned weights *are* the explanation: it
+  can say "you lean high-energy, loud, danceable" and why each recommended song fits.
+- **Engine B (Gemini LLM).** It reads your playlist (song titles and artists) plus an optional
+  instruction like "more chill," and suggests songs from its own musical knowledge — shared
+  scene, era, or producers that audio features can't capture. Every suggestion is then checked
+  against the real catalog; anything it can't verify is dropped and the count is reported.
+- **Rule baseline (1.0).** The original hand-written scorer is kept for comparison.
 
-- How many songs are in the catalog  
-- What genres or moods are represented  
-- Did you add or remove data  
-- Are there parts of musical taste missing in the dataset  
-
-The catalog has 18 songs. It covers many genres like pop, lofi, rock, jazz, edm, folk, and metal. It also covers many moods like happy, chill, intense, and nostalgic. Most genres and moods only appear once, so the data is small and uneven. Some parts of taste are missing too, since the songs lean high-energy and there are very few calm, low-energy options.
-
----
-
-## 5. Strengths  
-
-Where does your system seem to work well  
-
-Prompts:  
-
-- User types for which it gives reasonable results  
-- Any patterns you think your scoring captures correctly  
-- Cases where the recommendations matched your intuition  
-
-The model works well for clear, common tastes. A happy pop fan with medium-high energy gets sensible pop songs at the top. It is good at matching a genre and finding songs with a similar energy level. The reasons it shows also make sense and are easy to read. When the user's request is simple and matches the data, the results feel right.
+The two engines are deliberately kept **independent** (Engine B is not given Engine A's
+candidates), so when they recommend the same song, that agreement actually means something.
 
 ---
 
-## 6. Limitations and Bias 
+## 4. Data
 
-Where the system struggles or behaves unfairly. 
-
-Prompts:  
-
-- Features it does not consider  
-- Genres or moods that are underrepresented  
-- Cases where the system overfits to one preference  
-- Ways the scoring might unintentionally favor some users  
-
-The model only scores genre, mood, energy, and acoustic-ness, so features like tempo, danceability, and valence are ignored entirely, leaving listeners defined by those tastes unrepresented. The catalog is also thin and uneven — most genres and moods appear only once — and because genre and mood are matched by exact strings, a fan of a single-song genre sees that same song ranked first every time while near-identical labels like "pop" and "indie pop" earn no credit for each other. Genre's large weight (+2.0) means the system easily overfits to the one genre a user typed, and my experiment removing the mood check showed the reverse problem: mood is too weak to change the top-5 order at all. The scoring can also quietly favor some users over others, most clearly through the energy gap: because it is calculated as `1 - |song energy - target energy|`, an out-of-range target (e.g. `energy = 2.0`) turns negative and makes songs lose points, and since the catalog leans high-energy (8 of 18 songs above 0.7, only 4 below 0.4), a listener wanting calm, low-energy music can never score a close match and always gets weaker recommendations than a mid-energy listener — a bias that comes from the scoring and dataset rather than the user's taste.
+The catalog is the HuggingFace `maharshipandya/spotify-tracks-dataset`: **114,000 tracks**
+across 114 genres with real audio features. After removing duplicate songs (the raw set repeats
+a song once per genre), it becomes ~80,570 unique songs. The same catalog serves as **both**
+Engine A's training features and Engine B's verification list. A ~1,900-song genre-stratified
+sample is bundled so the app runs without downloading anything. Playlists carry no audio
+features of their own — those are recovered by matching to the catalog.
 
 ---
 
-## 7. Evaluation  
+## 5. Strengths
 
-How you checked whether the recommender behaved as expected. 
-
-Prompts:  
-
-- Which user profiles you tested  
-- What you looked for in the recommendations  
-- What surprised you  
-- Any simple tests or comparisons you ran  
-
-No need for numeric metrics unless you created some.
-
-I checked the recommender by running three profiles through it and reading: a high-energy pop fan with a "sad" mood, an EDM fan with an impossible energy value of 2.0, and a folk fan who wants both loud energy (0.95) and acoustic songs. For each one I looked at whether the songs at the top actually fit what the user asked for, whether the "Why" explanations made sense, and whether the scores stayed reasonable. The biggest surprise was that the EDM profile produced mostly negative scores because the out-of-range energy value broke the energy math, and that a calm 0.44-energy folk song still won the folk profile even though the user asked for high energy — which happens because a matching genre, mood, and acoustic bonus together outweigh the energy request. I also ran a before-and-after test where I switched the mood rule off, and the top-five order never changed, which confirmed mood barely matters compared to genre and energy. I also noticed differnces between the outputs of the users: the EDM profile prefers loud high-energy tracks while the folk profile shifts toward a quiet low-energy acoustic song.
+- Learns a **distinct, coherent taste per playlist** (validated: ROC-AUC 0.99 on a coherent
+  hip-hop playlist, 0.89 on an acoustic one).
+- Every Engine A pick is **explainable** from the model's own coefficients.
+- The **grounding guardrail** means no fabricated song ever reaches the user, and the drop
+  count is shown — a concrete trust signal.
+- **Degrades gracefully**: works with no API key (Engine A only) and with the small bundled
+  catalog.
 
 ---
 
-## 8. Future Work  
+## 6. Limitations and bias
 
-Ideas for how you would improve the model next.  
-
-Prompts:  
-
-- Additional features or preferences  
-- Better ways to explain recommendations  
-- Improving diversity among the top results  
-- Handling more complex user tastes  
-
-I would score more features, like danceability, tempo, and how upbeat a song is. I would also match similar genres, so "pop" and "indie pop" can help each other. I would fix the energy math so a bad value cannot make scores go negative. I would add more low-energy songs to balance the catalog. Finally, I would add a way to let users say what they dislike, not just what they like.
+- **No true negatives (positive-unlabeled learning).** "Dislikes" are only *sampled*, not real.
+  On small playlists the model overfits; probabilities are relative, not calibrated.
+- **Audio-only Engine A fails on eclectic playlists.** A mixed pop playlist (Queen + Adele +
+  EDM-pop) shares no audio signature, and held-out ROC-AUC fell to ~0.57 (near chance). The
+  model can only learn a taste that *has* a consistent audio profile.
+- **Degenerate matches at the extremes.** A very low-energy/high-acoustic playlist made the top
+  picks collapse onto near-identical "white noise / sleep" tracks — technically correct, not
+  useful. Near-duplicate catalog entries aren't merged.
+- **Matching drops real songs.** Fuzzy matching skips songs not in the catalog, and misses
+  near-identical ones (e.g. "Uptown Funk" credited as *Mark Ronson;Bruno Mars* falls below
+  threshold when the export lists only one artist).
+- **Dataset bias.** The catalog reflects Spotify's coverage and popularity skew; some scenes,
+  languages, and eras are better represented than others, which shapes what can be recommended.
+- **Engine B depends on an external, paid API** and can still hallucinate — the guardrail
+  catches unverifiable songs but can't add audio features for real songs missing from the catalog.
 
 ---
 
-## 9. Personal Reflection  
+## 7. Evaluation
 
-A few sentences about your experience.  
+Engine A is evaluated by holding out ~30% of each playlist, training on the rest, and measuring
+whether the held-out liked songs rank highly (ROC-AUC and precision@k, averaged over 5 seeds).
+Engine B is evaluated by comparing its "free" vs "grounded" prompt drop rates (needs an API key).
+Full methodology and numbers are in [`EVALUATION.md`](EVALUATION.md). Key finding: ROC-AUC is the
+reliable metric here — precision@k reads near-zero simply because a few held-out songs are hiding
+in an 80k catalog, not because ranking failed.
 
-Prompts:  
+---
 
-- What you learned about recommender systems  
-- Something unexpected or interesting you discovered  
-- How this changed the way you think about music recommendation apps  
+## 8. Future work
 
-I learned that small scoring choices have a big effect on the results. The weights and the data quietly decide who gets good recommendations. The most surprising part was how one bad energy value could break the whole list. It also surprised me that mood barely mattered compared to genre. Now I see that music apps are full of hidden choices that shape what we hear.
+- Calibrate Engine A probabilities and merge near-duplicate catalog tracks to avoid degenerate
+  picks. Let users specify **dislikes**, not just likes.
+- Improve matching with artist normalization / multi-artist handling to drop fewer real songs.
+- Run and report the Engine B free-vs-grounded experiment with a key; add an optional blended
+  ranking once both engines are trusted.
+- Try a richer (non-linear) Engine A while preserving an explanation layer.
+
+---
+
+## 9. AI collaboration & responsible-AI reflection
+
+I built this with an AI assistant as a pair programmer — for **design** (structuring the two
+engines and data flow), **implementation** (writing modules and tests), and **debugging**
+(interpreting errors and evaluation results). I verified every suggestion against real data
+rather than trusting it.
+
+**One genuinely helpful suggestion.** The AI proposed the *source-agnostic playlist design*:
+instead of trusting a playlist export's columns, reduce every playlist to `title + artist` and
+recover audio features by fuzzy-matching to the catalog. This made training work identically
+regardless of where a playlist came from and let the same match function double as Engine B's
+grounding guardrail — one mechanism, two jobs. It also caught a subtle bug where pandas 3.0
+silently dropped the genre column from a grouped sample.
+
+**One flawed suggestion.** The AI first wrote a ~40-line data downloader with `huggingface_hub`
+plus a `urllib` fallback when a **single line**, `pd.read_csv("hf://...")`, did the job — and it
+initially specified the **deprecated** `google-generativeai` SDK and a deprecated
+`penalty="l2"` argument. It over-engineered and cited stale APIs. The lesson: AI is strong at
+overall structure but tends to add unnecessary complexity and can be out of date, so I checked
+current docs and simplified.
+
+**Limitations of relying on AI here.** The AI could produce confident, plausible code and
+explanations that were still wrong or needlessly complex; it couldn't tell whether a
+recommendation was *good*, only whether the code ran. The evaluation numbers and the honest
+limitations above came from testing, not from the model's own confidence.
+
+---
+
+## 10. Personal reflection
+
+The biggest thing I learned is that an "AI system" is mostly the parts *around* the model:
+matching messy real-world playlist data to a catalog, forcing an LLM into structured output,
+and verifying its claims. Watching two independent engines sometimes agree and sometimes
+diverge — and seeing the audio model fail on an eclectic playlist exactly where the
+knowledge-based LLM should help — made the value of comparing approaches concrete, rather than
+trusting one black box.

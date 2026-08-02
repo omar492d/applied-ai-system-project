@@ -1,205 +1,190 @@
-# 🎵 Music Recommender Simulation
+# 🎧 MoodMatch 2.0 — Playlist-Based Music Recommender
 
-## Project Summary
+## Summary
 
-This project allows users to define their own music preferences and tastes. Then, it loads songs from a predefined dataset and determines which ones most closely match the user preferences. The program then displays the top-k songs to the user with a brief explanation for each choice.
+**MoodMatch 2.0** turns a playlist into recommendations using **two independent AI engines
+you can compare side by side**: a **trained model** that learns your taste from a song's
+audio features, and **Google Gemini**, which suggests songs from world knowledge with every
+pick verified against a real 114k-song catalog. Comparing an audio-driven model against a
+knowledge-driven LLM — and seeing where they *agree* — is more trustworthy and more
+interesting than any single black-box recommender. It runs as a Streamlit web app.
 
----
+## Original project (Modules 1–3)
 
-## How The System Works
+This extends **MoodMatch 1.0**, a transparent **rule-based Music Recommender Simulation**.
+Its goal was to recommend songs from an 18-song CSV catalog by scoring each song against a
+user profile with hand-written rules (**+2** genre match, **+1** mood, up to **+1.5** energy
+closeness, **+0.5** acoustic) and printing the top-k with a text explanation. It was fully
+transparent but limited: a tiny catalog, exact-string genre matching, only 4 of 9 features
+used, and brittle energy math. The rule scorer is kept in [`src/recommender.py`](src/recommender.py)
+as a baseline.
 
-Some prompts to answer:
+## What's new in 2.0
 
-- What features does each `Song` use in your system
-  - For example: genre, mood, energy, tempo
-- What information does your `UserProfile` store
-- How does your `Recommender` compute a score for each song
-- How do you choose which songs to recommend
+- **Engine A — trained model** ([`src/taste_model.py`](src/taste_model.py)): logistic
+  regression over 9 audio features + one-hot genre, trained per playlist. Fully
+  explainable — coefficients become "you lean high-energy, low-acoustic" and a per-song *why*.
+- **Engine B — Gemini** ([`src/llm_suggester.py`](src/llm_suggester.py)): suggests songs
+  directly from the model's own knowledge (scene, era, producers) with a **grounding
+  guardrail** that drops any suggestion not in the catalog and reports the count.
+- **Streamlit UI** ([`app.py`](app.py)) with a live hold-out evaluation and a 🤝 marker where
+  both engines agree.
 
-Real-world platforms like Spotify and YouTube maainly operate by blending two ideas: collaborative filtering (recommending what similar users liked) and content-based filtering (recommending songs whose attributes match your taste). They learn from huge amounts of behavioral data — likes, skips, replays, and listen time — and combine it with song features like tempo, energy, and mood. My version focuses on the content-based half, since it works from song attributes alone without needing a crowd of users. Each `Song` is scored against a `UserProfile` using a weighted rule that rewards matching genre and mood and gives more points to songs whose energy is close to the user's preference. Genre is weighted highest because it's the most reliable taste signal, with mood, energy, and acousticness refining the result. The scores then rank every song so the top few are returned as recommendations — with a short reason for each.
+## Architecture overview
 
-### Algorithm Recipe
+Full Mermaid source: [`architecture.mmd`](architecture.mmd).
 
-Every song starts at 0 points, and each rule below adds to its score. Songs are ranked by total score (highest first) and the top k are returned, each with a short reason built from the rules that fired.
+```mermaid
+flowchart TD
+    HF[("HuggingFace<br/>spotify-tracks (114k)")] -->|download_data.py| CSV[/"catalog CSV"/]
+    CSV -->|"load_catalog()<br/>normalize + dedup"| CAT[("Catalog<br/>~80k songs")]
+    UP[/"Upload playlist CSV"/] -->|"parse_playlist_csv()"| PL["title, artist"]
+    PL -->|"match (rapidfuzz)"| MATCH{"in catalog?"}
+    CAT --> MATCH
+    MATCH -->|yes| POS["Positives"]
+    MATCH -->|no| DROPU["Unmatched → reported"]
+    subgraph EA["Engine A — trained model"]
+        POS --> NEG["+ negative sampling"]
+        NEG --> FIT["Scaler + OneHot<br/>LogisticRegression"]
+        FIT --> RANKA["rank top-k"]
+        FIT --> COEF["coef_ → why"]
+    end
+    CAT --> NEG
+    STEER[/"steer (optional)"/] --> PROMPT
+    subgraph EB["Engine B — Gemini (direct)"]
+        PL --> PROMPT["prompt = playlist + steer"]
+        PROMPT --> GEM["Gemini Flash<br/>strict JSON"]
+        GEM --> GROUND{"in catalog?"}
+        GROUND -->|yes| KEEP["keep + features"]
+        GROUND -->|no| DROPG["drop + report"]
+    end
+    CAT --> GROUND
+    RANKA --> UI["Streamlit UI<br/>A | B + agreement + eval"]
+    COEF --> UI
+    KEEP --> UI
+```
 
-- **+2.0** — genre matches the user's favorite genre
-- **+1.0** — mood matches the user's favorite mood
-- **up to +1.5** — energy closeness, scaled as `(1 - |song.energy - target_energy|) * 1.5`
-- **+0.5** — song is acoustic (`acousticness >= 0.6`) and the user likes acoustic
+**How to read it:** the 114k dataset is loaded once into an ~80k unique-song **catalog** that
+serves *both* engines. An uploaded playlist is reduced to `title + artist` and fuzzy-matched
+to the catalog — matched rows become Engine A's training "likes"; unmatched songs are
+reported and skipped. **Engine A** adds negative samples, fits a logistic regression, and
+ranks the whole catalog. **Engine B** sends the playlist (+ optional steer text) to Gemini,
+which returns strict JSON that is then verified against the same catalog. Both feed the UI.
 
-Genre is weighted highest because it's the most stable taste signal; energy uses a sliding score rather than match/no-match because it's a number; mood refines the result; and the acoustic bonus acts as a small tie-breaker. The maximum possible score is 5.0. Because genre carries the most weight (+2.0), the system may over-prioritize genre and miss great songs that match the user's mood or energy but sit in a different genre.
-
-**Data Flow**
-songs.csv → load_songs (parse rows into song dicts) → recommend_songs → for each song → score_song (+2.0 genre, +1.0 mood, +1.5×energy closeness, +0.5 acoustic) → (score, reasons) → sort by score → top k → main.py prints title, score, and reason
-
----
-
-## Getting Started
-
-### Setup
-
-1. Create a virtual environment (optional but recommended):
-
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate      # Mac or Linux
-   .venv\Scripts\activate         # Windows
-
-2. Install dependencies
+## Setup instructions
 
 ```bash
+# 1. Virtual environment
+python -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+
+# 2. Install dependencies
 pip install -r requirements.txt
+
+# 3. (Optional) download the full 114k catalog. The app already works on the
+#    bundled ~1,900-song sample without this step.
+python scripts/download_data.py
+
+# 4. (Optional) enable Engine B. The app runs fine WITHOUT a key — Engine B disables itself.
+cp .env.example .env                 # paste your key into GEMINI_API_KEY
+
+# 5. Run the app
+streamlit run app.py
 ```
 
-3. Run the app:
+In the app: choose a bundled example playlist (or upload a CSV from Spotify via
+[Exportify](https://exportify.net) or YouTube Music via Google Takeout) and press
+**Recommend ▶**. Run tests with `pytest`; run metrics with `python scripts/evaluate.py`.
 
-```bash
-python -m src.main
+## Sample interactions
+
+All outputs below are real. Engine A needs no API key.
+
+**Input 1 — a coherent hip-hop playlist** (`data/examples/hip_hop.csv`):
+```
+Matched 10/10 playlist songs to the catalog
+Taste profile: You lean danceable, studio-produced, loud.
+  0.974  Chup Chup - Wazir Patar;Roop Bhullar [hip-hop]   (danceable, fast-tempo, loud)
+  0.973  Ball If I Want To - DaBaby [hip-hop]             (danceable, rap-leaning, studio-produced)
+  0.963  Grrrls - Lizzo [hip-hop]                         (danceable, studio-produced)
 ```
 
-### Running Tests
-
-Run the starter tests with:
-
-```bash
-pytest
+**Input 2 — a chill acoustic playlist** (`data/examples/chill_acoustic.csv`) produces a
+completely different taste and picks:
+```
+Matched 7/10 playlist songs to the catalog (3 not found, skipped)
+Taste profile: You lean acoustic, vocal-forward, low-energy.
+  0.998  Clean White Noise - White Noise Sleep Sounds     (quiet, acoustic, low-energy)
+  0.996  Idomeneo, re di Creta - Mozart [classical]       (quiet, low-energy, acoustic)
 ```
 
-You can add more tests in `tests/test_recommender.py`.
+**Input 3 — a malformed upload** (guardrail): uploading a CSV with no title column, an empty
+file, or a playlist where nothing matches the catalog returns a clear message
+(*"No song titles found in the playlist."* / *"Need at least 2 playlist songs found in the
+catalog…"*) instead of crashing.
 
----
+**Engine B** (with a key) returns picks like *"Bohemian Rhapsody — Queen · a classic rock
+anthem in the same era as your playlist"*, and reports drops:
+*"Gemini suggested 10, 2 not in catalog → removed."*
 
-## Sample Recommendation Output
+## Design decisions & trade-offs
 
-Paste a sample of your recommender's output here as a text block so a reader can see what it produces:
+- **Two *independent* engines, not a blend.** Engine B is deliberately **not RAG** — it does
+  not retrieve candidates, because that would reuse Engine A's logic and make the two
+  correlated. Keeping them independent is what makes their agreement meaningful. Trade-off:
+  Engine B can suggest songs outside the catalog (handled by the guardrail).
+- **Playlist → catalog features, not export features.** Playlist exports are unreliable and
+  don't carry audio features (Spotify deprecated them for new apps in 2024). So we keep only
+  `title + artist` and recover features by matching to the catalog. This makes training
+  **source-agnostic** (Spotify, YouTube, hand-typed all work) and reuses one fuzzy-match for
+  both engines. Trade-off: songs not in the catalog are dropped.
+- **Logistic regression over a neural net.** A linear model is **explainable** — its
+  coefficients *are* the taste summary. That explainability is Engine A's whole point;
+  marginal accuracy from a black box isn't worth losing it.
+- **Positive-unlabeled learning.** We only have "likes" (the playlist), so negatives are
+  *sampled* and only assumed dislikes. Trade-off: small playlists overfit — documented in
+  [`model_card.md`](model_card.md).
+- **Bundled sample + optional full download.** The repo ships a small catalog so it works
+  immediately; the 20MB full dataset is fetched on demand and gitignored.
 
-```
-Loaded songs: 18
+## Testing summary
 
-====================================================================
-  TOP RECOMMENDATIONS for {'genre': 'pop', 'mood': 'sad', 'energy': 0.9}
-====================================================================
-  1. Gym Hero — Max Pulse
-     Score: +3.46  (genre=pop, mood=intense, energy=0.93)
-     Why:
-       • matches your favorite genre (pop)
-       • energy 0.93 is close to your target 0.9
-
-  2. Sunrise City — Neon Echo
-     Score: +3.38  (genre=pop, mood=happy, energy=0.82)
-     Why:
-       • matches your favorite genre (pop)
-       • energy 0.82 is close to your target 0.9
-
-  3. Storm Runner — Voltline
-     Score: +1.48  (genre=rock, mood=intense, energy=0.91)
-     Why:
-       • energy 0.91 is close to your target 0.9
-
-  4. Voltage Rush — Pulse Theory
-     Score: +1.43  (genre=edm, mood=energetic, energy=0.95)
-     Why:
-       • energy 0.95 is close to your target 0.9
-
-  5. Iron Verdict — Ashfall
-     Score: +1.38  (genre=metal, mood=angry, energy=0.98)
-     Why:
-       • energy 0.98 is close to your target 0.9
-
-====================================================================
-  TOP RECOMMENDATIONS for {'genre': 'edm', 'mood': 'energetic', 'energy': 2.0}
-====================================================================
-  1. Voltage Rush — Pulse Theory
-     Score: +2.92  (genre=edm, mood=energetic, energy=0.95)
-     Why:
-       • matches your favorite genre (edm)
-       • matches your mood (energetic)
-       • energy 0.95 is close to your target 2.0
-
-  2. Iron Verdict — Ashfall
-     Score: -0.03  (genre=metal, mood=angry, energy=0.98)
-     Why:
-       • energy 0.98 is close to your target 2.0
-
-  3. Gym Hero — Max Pulse
-     Score: -0.10  (genre=pop, mood=intense, energy=0.93)
-     Why:
-       • energy 0.93 is close to your target 2.0
-
-  4. Storm Runner — Voltline
-     Score: -0.13  (genre=rock, mood=intense, energy=0.91)
-     Why:
-       • energy 0.91 is close to your target 2.0
-
-  5. Sunrise City — Neon Echo
-     Score: -0.27  (genre=pop, mood=happy, energy=0.82)
-     Why:
-       • energy 0.82 is close to your target 2.0
-
-====================================================================
-  TOP RECOMMENDATIONS for {'genre': 'folk', 'mood': 'nostalgic', 'energy': 0.95, 'likes_acoustic': True}
-====================================================================
-  1. Dust and Roads — Hollow Pine
-     Score: +4.23  (genre=folk, mood=nostalgic, energy=0.44)
-     Why:
-       • matches your favorite genre (folk)
-       • matches your mood (nostalgic)
-       • energy 0.44 is close to your target 0.95
-       • it's acoustic, which you like
-
-  2. Voltage Rush — Pulse Theory
-     Score: +1.50  (genre=edm, mood=energetic, energy=0.95)
-     Why:
-       • energy 0.95 is close to your target 0.95
-
-  3. Gym Hero — Max Pulse
-     Score: +1.47  (genre=pop, mood=intense, energy=0.93)
-     Why:
-       • energy 0.93 is close to your target 0.95
-
-  4. Iron Verdict — Ashfall
-     Score: +1.46  (genre=metal, mood=angry, energy=0.98)
-     Why:
-       • energy 0.98 is close to your target 0.95
-
-  5. Storm Runner — Voltline
-     Score: +1.44  (genre=rock, mood=intense, energy=0.91)
-     Why:
-       • energy 0.91 is close to your target 0.95
-```
-
-**Screenshot or video** *(optional)*: <!-- Insert a screenshot or demo video link here -->
-
----
-
-## Experiments You Tried
-
-Use this section to document the experiments you ran.
-
-I ran an experiment where I switched off the mood metric, and found out that the top-five order did not change. This showed that mood has little effect on the score, although this can be explained by the very small size of the data.
-
----
-
-## Limitations and Risks
-
-Summarize some limitations of your recommender.
-
-The model only scores genre, mood, energy, and acoustic-ness, so other features in the dataset are ignored entirely. The catalog is also thin and uneven — most genres and moods appear only once — and because genre and mood are matched by exact strings, a fan of a single-song genre sees that same song ranked first every time while near-identical labels like "pop" and "indie pop" earn no credit for each other.
-
----
+- **19 pytest tests** cover playlist parsing (Exportify/Takeout/fallbacks), fuzzy matching,
+  Engine A (training, ranking, explanations, holdout eval), the grounding guardrail, and the
+  no-key fallback. All pass. The Streamlit app is additionally driven end-to-end headlessly
+  via `AppTest`.
+- **What worked:** fuzzy matching recovered 5/5 mangled real songs; Engine A cleanly learned
+  distinct tastes per playlist (validated by ROC-AUC 0.99 on coherent playlists).
+- **What didn't, and what I learned:** on an *eclectic* pop playlist (Queen + Adele + EDM-pop)
+  Engine A's held-out ROC-AUC fell to ~0.57 — an audio-only model can't rank songs that share
+  no audio profile. I also learned metric choice matters: precision@k looked like total
+  failure (≈0) purely because it's saturated by an 80k catalog, while ROC-AUC showed the
+  ranking was actually strong. See [`EVALUATION.md`](EVALUATION.md).
+- **Not yet tested:** the live Gemini round-trip (no key available at build time); its
+  non-API logic is fully unit-tested.
 
 ## Reflection
 
-Read and complete `model_card.md`:
+Building this taught me that the hard part of an "AI system" is rarely the model — it's the
+plumbing and the guardrails around it (matching messy playlist data to a catalog, forcing
+structured output, verifying what an LLM claims). My graded responsible-AI reflection — how I
+collaborated with AI, one helpful and one flawed AI suggestion, and the system's limitations —
+is in **[`model_card.md`](model_card.md)**.
 
-[**Model Card**](model_card.md)
+## Project structure
 
-Write 1 to 2 paragraphs here about what you learned:
-
-- about how recommenders turn data into predictions
-- about where bias or unfairness could show up in systems like this
-
-My biggest learning moment was seeing how one bad energy value could break the whole list and turn scores negative. It showed me how fragile scoring can be and how much small choices matter. AI tools helped me test tricky profiles quickly and spot patterns I might have missed. But I still had to double-check the outputs by hand, since the tool could explain a result without noticing it was actually unfair or wrong. What surprised me most was how a few simple points and rules could still "feel" like real recommendations, since the "Why" reasons made the results seem smart. If I extended this project, I would score more features like danceability and tempo, match similar genres, and add more low-energy songs to balance the data.
-
-
-
+```
+app.py                     Streamlit UI
+architecture.mmd           Mermaid architecture diagram
+scripts/download_data.py   fetch 114k dataset + build bundled sample
+scripts/evaluate.py        evaluation harness
+src/data_loader.py         load/normalize catalog + fuzzy-match helpers
+src/playlist.py            parse uploaded playlist + match to catalog
+src/taste_model.py         Engine A (logistic regression + explainability)
+src/llm_suggester.py       Engine B (Gemini + grounding guardrail)
+src/explain.py             natural-language "why" strings
+src/recommender.py, main.py  legacy rule-based baseline (kept)
+data/sample_tracks.csv     bundled ~1,900-song catalog
+data/examples/             example playlists
+tests/                     19 pytest tests
+```
