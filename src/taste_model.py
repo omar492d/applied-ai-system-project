@@ -41,6 +41,7 @@ DEFAULT_RANDOM_STATE = 42
 def _make_reco(row: pd.Series, score: Optional[float], why: str, source: str) -> Dict:
     """Build the unified recommendation shape shared by both engines."""
     return {
+        "track_id": row.get("track_id"),
         "track_name": row["track_name"],
         "artists": row["artists"],
         "track_genre": row.get("track_genre"),
