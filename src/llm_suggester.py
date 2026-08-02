@@ -1,11 +1,11 @@
 """
 Engine B -- the LLM suggester (Google Gemini), DIRECT suggestion (not RAG).
 
-We condition Gemini on the playlist (titles + artists) plus an optional
-natural-language steer, and let it suggest songs from its OWN knowledge -- shared
-scene, producer, era, cultural context -- things the audio-feature model (Engine A)
-can never see. We deliberately do NOT retrieve candidates first; that would reuse
-recommender logic and make Engine B depend on Engine A, wrecking the comparison.
+We condition Gemini on the playlist (titles + artists) and let it suggest songs from
+its OWN knowledge -- shared scene, producer, era, cultural context -- things the
+audio-feature model (Engine A) can never see. We deliberately do NOT retrieve
+candidates first; that would reuse recommender logic and make Engine B depend on
+Engine A, wrecking the comparison.
 
 Two reliability pieces:
   * STRUCTURED OUTPUT -- Gemini is forced to return strict JSON [{title,artist,reason}].
@@ -107,13 +107,12 @@ def ground_suggestions(
 
 
 # --- prompt ----------------------------------------------------------------
-def _build_prompt(playlist: pd.DataFrame, steer: str, k: int, grounded: bool) -> str:
+def _build_prompt(playlist: pd.DataFrame, k: int, grounded: bool) -> str:
     lines = [
         f"- {r['title']} by {r['artist']}" if str(r.get("artist", "")).strip()
         else f"- {r['title']}"
         for _, r in playlist.iterrows()
     ]
-    steer_clause = f"\nUser's extra guidance: {steer.strip()}\n" if steer and steer.strip() else ""
     grounded_clause = (
         "- Only suggest real, well-known songs that exist on major streaming services.\n"
         if grounded else ""
@@ -123,7 +122,7 @@ def _build_prompt(playlist: pd.DataFrame, steer: str, k: int, grounded: bool) ->
         f"{k} OTHER songs the listener would likely enjoy. Draw on your own musical "
         "knowledge -- shared artists, scene, era, producers, mood, cultural context -- "
         "not just audio similarity.\n\n"
-        "Playlist:\n" + "\n".join(lines) + "\n" + steer_clause + "\n"
+        "Playlist:\n" + "\n".join(lines) + "\n\n"
         "Rules:\n"
         "- Do NOT repeat songs already in the playlist.\n"
         f"{grounded_clause}"
@@ -136,7 +135,6 @@ def _build_prompt(playlist: pd.DataFrame, steer: str, k: int, grounded: bool) ->
 def suggest(
     playlist: pd.DataFrame,
     catalog: pd.DataFrame,
-    steer: str = "",
     k: int = DEFAULT_K,
     mode: str = "grounded",
     model: Optional[str] = None,
@@ -178,7 +176,7 @@ def suggest(
             reason: str
 
         client = genai.Client(api_key=api_key())
-        prompt = _build_prompt(playlist, steer, k, grounded=(mode == "grounded"))
+        prompt = _build_prompt(playlist, k, grounded=(mode == "grounded"))
         response = client.models.generate_content(
             model=model or DEFAULT_MODEL,
             contents=prompt,

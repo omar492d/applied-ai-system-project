@@ -87,7 +87,6 @@ else:
 
 st.sidebar.header("2 · Options")
 k = st.sidebar.slider("How many recommendations", 5, 20, 10)
-steer = st.sidebar.text_input("Steer Engine B (optional)", placeholder="more chill, good for studying, nothing sad")
 go = st.sidebar.button("Recommend ▶", type="primary", width="stretch")
 
 
@@ -139,7 +138,7 @@ a_recs = model.recommend(catalog, k=k, exclude_ids=pos_ids)
 st.success(f"**Engine A taste profile:** {model.taste_summary()}")
 
 # 3) Engine B -- Gemini direct suggestion (grounded), conditioned on the FULL playlist.
-b_result = llm.suggest(pl, catalog, steer=steer, k=k)
+b_result = llm.suggest(pl, catalog, k=k)
 b_recs = b_result["suggestions"]
 
 # 4) Agreement between the two independent engines.

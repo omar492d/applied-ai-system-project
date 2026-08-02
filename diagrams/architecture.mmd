@@ -19,9 +19,8 @@ flowchart TD
     end
     Catalog --> AddNegatives
 
-    SteerText[/"Optional steer text<br/>e.g. 'more chill'"/] --> BuildPrompt
     subgraph EngineB["Engine B -- Gemini (direct suggestion)"]
-        Playlist --> BuildPrompt["Build prompt<br/>playlist + steer"]
+        Playlist --> BuildPrompt["Build prompt<br/>from playlist"]
         BuildPrompt --> Gemini["Gemini returns songs<br/>as structured JSON"]
         Gemini --> Verify{"Suggestion exists<br/>in catalog?"}
         Verify -->|yes| Keep["Keep + attach audio features"]

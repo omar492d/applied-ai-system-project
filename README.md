@@ -50,7 +50,6 @@ flowchart TD
         TrainModel --> ReadWeights["Read weights → why"]
     end
     Catalog --> AddNegatives
-    SteerText[/"steer text (optional)"/] --> BuildPrompt
     subgraph EngineB["Engine B — Gemini (direct)"]
         Playlist --> BuildPrompt["Build prompt"]
         BuildPrompt --> Gemini["Gemini → structured JSON"]
@@ -68,8 +67,8 @@ flowchart TD
 serves *both* engines. An uploaded playlist is reduced to `title + artist` and fuzzy-matched
 to the catalog — matched rows become Engine A's training "likes"; unmatched songs are
 reported and skipped. **Engine A** adds negative samples, fits a logistic regression, and
-ranks the whole catalog. **Engine B** sends the playlist (+ optional steer text) to Gemini,
-which returns strict JSON that is then verified against the same catalog. Both feed the UI.
+ranks the whole catalog. **Engine B** sends the playlist to Gemini, which returns strict JSON
+that is then verified against the same catalog. Both feed the UI.
 
 ## Setup instructions
 

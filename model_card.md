@@ -26,10 +26,10 @@ There are two engines plus the original rule baseline.
   regression) on nine audio qualities — energy, danceability, acousticness, tempo, and so on —
   plus the genre. Because the model is linear, its learned weights *are* the explanation: it
   can say "you lean high-energy, loud, danceable" and why each recommended song fits.
-- **Engine B (Gemini LLM).** It reads your playlist (song titles and artists) plus an optional
-  instruction like "more chill," and suggests songs from its own musical knowledge — shared
-  scene, era, or producers that audio features can't capture. Every suggestion is then checked
-  against the real catalog; anything it can't verify is dropped and the count is reported.
+- **Engine B (Gemini LLM).** It reads your playlist (song titles and artists) and suggests songs
+  from its own musical knowledge — shared scene, era, or producers that audio features can't
+  capture. Every suggestion is then checked against the real catalog; anything it can't verify
+  is dropped and the count is reported.
 - **Rule baseline (1.0).** The original hand-written scorer is kept for comparison.
 
 The two engines are deliberately kept **independent** (Engine B is not given Engine A's
