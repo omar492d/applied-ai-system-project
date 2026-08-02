@@ -261,8 +261,4 @@ DROPPED (real songs, not in catalog): Royals - Lorde, Starman - David Bowie, Sta
 
 ## Reflection
 
-Building this taught me that the hard part of an "AI system" is rarely the model — it's the
-plumbing and the guardrails around it (matching messy playlist data to a catalog, forcing
-structured output, verifying what an LLM claims). My graded responsible-AI reflection — how I
-collaborated with AI, one helpful and one flawed AI suggestion, and the system's limitations —
-is in **[`model_card.md`](model_card.md)**.
+Building this taught me that the hard part of an "AI system" is not the model but rather the system surrounding it (matching messy playlist data to a catalog, forcing structured output, verifying what an LLM claims). I also noticed that a lot of effort is exerted on communicating with the AI about what you actually need to build. It takes several prompts and iterations until the AI finally builds the project the way you envisioned it.
