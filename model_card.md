@@ -73,21 +73,20 @@ features of their own — those are recovered by matching to the catalog.
 - **Matching drops real songs.** Fuzzy matching skips songs not in the catalog, and misses
   near-identical ones (e.g. "Uptown Funk" credited as *Mark Ronson;Bruno Mars* falls below
   threshold when the export lists only one artist).
-- **Dataset bias.** The catalog reflects Spotify's coverage and popularity skew; some scenes,
-  languages, and eras are better represented than others, which shapes what can be recommended.
-- **Engine B depends on an external, paid API** and can still hallucinate — the guardrail
-  catches unverifiable songs but can't add audio features for real songs missing from the catalog.
 
 ---
 
 ## 7. Evaluation
 
 Engine A is evaluated by holding out ~30% of each playlist, training on the rest, and measuring
-whether the held-out liked songs rank highly (ROC-AUC and precision@k, averaged over 5 seeds).
-Engine B is evaluated by comparing its "free" vs "grounded" prompt drop rates (needs an API key).
-Full methodology and numbers are in [`EVALUATION.md`](EVALUATION.md). Key finding: ROC-AUC is the
-reliable metric here — precision@k reads near-zero simply because a few held-out songs are hiding
-in an 80k catalog, not because ranking failed.
+whether the held-out liked songs rank highly (ROC-AUC, averaged over 5 seeds): ~0.99 (hip-hop)
+and ~0.89 (acoustic) on coherent playlists, but only ~0.57 with high variance on the eclectic
+pop one — a single run can look fine (0.85) or near-chance, and that instability is itself the
+finding. Precision@k reads near-zero only because a few held-out songs hide in an 80k catalog;
+ROC-AUC is the reliable metric. Engine B is evaluated by its grounding drop rate (real songs not
+in the catalog are removed and reported); a "grounded" prompt lowered drops only modestly (e.g.
+hip-hop 80% → 60%), confirming the guardrail — not prompt-nudging — is what makes it trustworthy.
+Reproduce both with `python scripts/evaluate.py`.
 
 ---
 
@@ -102,39 +101,42 @@ in an 80k catalog, not because ranking failed.
 
 ---
 
-## 9. AI collaboration & responsible-AI reflection
+## 9. Responsible AI reflection
 
-I built this with an AI assistant as a pair programmer — for **design** (structuring the two
-engines and data flow), **implementation** (writing modules and tests), and **debugging**
-(interpreting errors and evaluation results). I verified every suggestion against real data
-rather than trusting it.
+### What are the limitations or biases in the system?
 
-**One genuinely helpful suggestion.** The AI proposed the *source-agnostic playlist design*:
-instead of trusting a playlist export's columns, reduce every playlist to `title + artist` and
-recover audio features by fuzzy-matching to the catalog. This made training work identically
-regardless of where a playlist came from and let the same match function double as Engine B's
-grounding guardrail — one mechanism, two jobs. It also caught a subtle bug where pandas 3.0
-silently dropped the genre column from a grouped sample.
+The main ones (full list in §6): Engine A uses positive-unlabeled learning, so it has **no true
+negatives** and overfits small playlists; being **audio-only**, it fails on eclectic playlists
+(held-out ROC-AUC ~0.57). Both engines inherit the **catalog's bias** — the Spotify dataset
+over-represents mainstream, Western, and popular music, so under-represented scenes, languages,
+and eras are less recommendable regardless of the user's actual taste.
 
-**One flawed suggestion.** The AI first wrote a ~40-line data downloader with `huggingface_hub`
-plus a `urllib` fallback when a **single line**, `pd.read_csv("hf://...")`, did the job — and it
-initially specified the **deprecated** `google-generativeai` SDK and a deprecated
-`penalty="l2"` argument. It over-engineered and cited stale APIs. The lesson: AI is strong at
-overall structure but tends to add unnecessary complexity and can be out of date, so I checked
-current docs and simplified.
+### Could this AI be misused, and how would I prevent it?
 
-**Limitations of relying on AI here.** The AI could produce confident, plausible code and
-explanations that were still wrong or needlessly complex; it couldn't tell whether a
-recommendation was *good*, only whether the code ran. The evaluation numbers and the honest
-limitations above came from testing, not from the model's own confidence.
+- **Presenting fabricated songs as real.** An LLM can invent tracks. Prevented by the
+  **grounding guardrail**: every Gemini suggestion is verified against the catalog and dropped
+  if it can't be found, with the drop count shown — no unverifiable song reaches the user.
+- **Privacy.** Engine B sends your playlist's song titles/artists to Google's API. This is
+  **opt-in** (it needs your own key), and Engine A runs **entirely locally**, so the app can be
+  used with no external calls at all. No accounts, secrets, or personal data are collected.
+- **Filter bubbles.** Any recommender can narrow taste. Mitigated by showing **two independent
+  engines** and a plain-language *why* for every pick, keeping choices transparent rather than
+  black-box.
 
----
+### What surprised me while testing reliability?
 
-## 10. Personal reflection
+The most surprising thing was that **high confidence did not mean the recommendation was good**.
+When I gave Engine A a very narrow playlist, it confidently recommended near-identical "white
+noise / sleep" tracks — technically a perfect match to the audio pattern, but useless to a
+listener. It taught me that a model can be sure and wrong at the same time, and that you have to
+judge the actual output, not just trust the model's confidence score.
 
-The biggest thing I learned is that an "AI system" is mostly the parts *around* the model:
-matching messy real-world playlist data to a catalog, forcing an LLM into structured output,
-and verifying its claims. Watching two independent engines sometimes agree and sometimes
-diverge — and seeing the audio model fail on an eclectic playlist exactly where the
-knowledge-based LLM should help — made the value of comparing approaches concrete, rather than
-trusting one black box.
+### How did I collaborate with AI (one helpful, one flawed suggestion)?
+
+I used an AI assistant as a pair programmer for design, implementation, and debugging, and
+verified its output against real data. **Helpful:** it proposed the *source-agnostic playlist
+design* — reduce every export to `title + artist` and recover audio features by matching to the
+Hugging Face dataset — which made training work regardless of playlist source and let one match function
+double as the guardrail.
+**Flawed:** it first wrote a ~40-line downloader to retrieve the tracks dataset when a one-line `pd.read_csv("hf://...")` sufficed. It over-engineers and can cite stale
+APIs — it knows if code *runs*, not whether a recommendation is *good*, so every claim needed checking.

@@ -1,34 +1,36 @@
-%% MoodMatch 2.0 -- system architecture (matches the actual implementation)
+%% MoodMatch 2.0 -- system architecture (matches the actual implementation).
+%% The names before each box (Dataset, Catalog, ...) are just IDs so arrows can
+%% connect them; the text in quotes is what actually shows in the rendered diagram.
 flowchart TD
-    HF[("HuggingFace<br/>spotify-tracks (114k)")] -->|scripts/download_data.py| CSV[/"spotify_tracks.csv<br/>(full, gitignored)<br/>or sample_tracks.csv (bundled)"/]
-    CSV -->|"data_loader.load_catalog()<br/>normalize + dedup"| CAT[("Catalog<br/>~80k unique songs")]
+    Dataset[("HuggingFace dataset<br/>114k Spotify tracks")] -->|scripts/download_data.py| CatalogFile[/"catalog CSV on disk<br/>full (gitignored) or bundled sample"/]
+    CatalogFile -->|"data_loader.load_catalog()<br/>clean + remove duplicates"| Catalog[("Catalog in memory<br/>~80k unique songs")]
 
-    UP[/"Upload playlist CSV<br/>(Exportify / YT Takeout)"/] -->|"playlist.parse_playlist_csv()"| PL["title, artist"]
-    PL -->|"match_playlist_to_catalog()<br/>rapidfuzz"| MATCH{"in catalog?"}
-    CAT --> MATCH
-    MATCH -->|yes| POS["Positives<br/>(matched catalog rows)"]
-    MATCH -->|no| DROPU["Unmatched<br/>reported + skipped"]
+    Upload[/"User uploads playlist CSV<br/>(Spotify or YouTube export)"/] -->|"playlist.parse_playlist_csv()"| Playlist["Playlist<br/>title + artist only"]
+    Playlist -->|"fuzzy match to catalog"| InCatalog{"Song found<br/>in catalog?"}
+    Catalog --> InCatalog
+    InCatalog -->|yes| Positives["Liked songs<br/>(matched catalog rows)"]
+    InCatalog -->|no| Unmatched["Unmatched songs<br/>reported + skipped"]
 
-    subgraph EA["Engine A -- trained model"]
-        POS --> NEG["+ negative sampling (2.5x)"]
-        NEG --> FIT["StandardScaler + OneHot(genre)<br/>LogisticRegression (L2)"]
-        FIT --> RANKA["predict_proba over catalog<br/>-> rank top-k"]
-        FIT --> COEF["coef_ -> taste summary<br/>+ per-song why"]
+    subgraph EngineA["Engine A -- trained model"]
+        Positives --> AddNegatives["Add random 'dislikes'<br/>(negative sampling)"]
+        AddNegatives --> TrainModel["Train logistic regression<br/>on audio features + genre"]
+        TrainModel --> RankCatalog["Score every catalog song<br/>-> ranked recommendations"]
+        TrainModel --> ReadWeights["Read model weights<br/>-> taste summary + per-song why"]
     end
-    CAT --> NEG
+    Catalog --> AddNegatives
 
-    STEER[/"steer text (optional)"/] --> PROMPT
-    subgraph EB["Engine B -- Gemini (direct, NOT RAG)"]
-        PL --> PROMPT["prompt = playlist + steer"]
-        PROMPT --> GEM["Gemini Flash<br/>strict JSON [title, artist, reason]"]
-        GEM --> GROUND{"fuzzy-match<br/>to catalog?"}
-        GROUND -->|yes| KEEP["keep + attach audio features"]
-        GROUND -->|no| DROPG["drop + report count<br/>(grounding guardrail)"]
+    SteerText[/"Optional steer text<br/>e.g. 'more chill'"/] --> BuildPrompt
+    subgraph EngineB["Engine B -- Gemini (direct suggestion)"]
+        Playlist --> BuildPrompt["Build prompt<br/>playlist + steer"]
+        BuildPrompt --> Gemini["Gemini returns songs<br/>as structured JSON"]
+        Gemini --> Verify{"Suggestion exists<br/>in catalog?"}
+        Verify -->|yes| Keep["Keep + attach audio features"]
+        Verify -->|no| Drop["Drop + report count<br/>(grounding guardrail)"]
     end
-    CAT --> GROUND
+    Catalog --> Verify
 
-    RANKA --> UI["Streamlit UI (app.py)<br/>Engine A | Engine B side-by-side<br/>+ agreement + holdout eval"]
-    COEF --> UI
-    KEEP --> UI
+    RankCatalog --> UI["Streamlit app<br/>Engine A vs Engine B side-by-side<br/>+ agreement + evaluation"]
+    ReadWeights --> UI
+    Keep --> UI
 
-    LEG[("songs.csv (18, legacy)")] -->|"recommender.py"| RULE["Rule-based baseline<br/>(CLI, kept for comparison)"]
+    LegacyCSV[("songs.csv -- 18 songs")] -->|"recommender.py"| RuleBaseline["Rule-based baseline<br/>(original 1.0, kept for comparison)"]

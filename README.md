@@ -32,36 +32,36 @@ as a baseline.
 
 ## Architecture overview
 
-Full Mermaid source: [`architecture.mmd`](architecture.mmd).
+Full Mermaid source: [`diagrams/architecture.mmd`](diagrams/architecture.mmd).
 
 ```mermaid
 flowchart TD
-    HF[("HuggingFace<br/>spotify-tracks (114k)")] -->|download_data.py| CSV[/"catalog CSV"/]
-    CSV -->|"load_catalog()<br/>normalize + dedup"| CAT[("Catalog<br/>~80k songs")]
-    UP[/"Upload playlist CSV"/] -->|"parse_playlist_csv()"| PL["title, artist"]
-    PL -->|"match (rapidfuzz)"| MATCH{"in catalog?"}
-    CAT --> MATCH
-    MATCH -->|yes| POS["Positives"]
-    MATCH -->|no| DROPU["Unmatched → reported"]
-    subgraph EA["Engine A — trained model"]
-        POS --> NEG["+ negative sampling"]
-        NEG --> FIT["Scaler + OneHot<br/>LogisticRegression"]
-        FIT --> RANKA["rank top-k"]
-        FIT --> COEF["coef_ → why"]
+    Dataset[("HuggingFace dataset<br/>114k Spotify tracks")] -->|download_data.py| CatalogFile[/"catalog CSV"/]
+    CatalogFile -->|"load + clean + dedup"| Catalog[("Catalog<br/>~80k unique songs")]
+    Upload[/"Upload playlist CSV"/] -->|"parse playlist"| Playlist["title + artist"]
+    Playlist -->|"fuzzy match"| InCatalog{"Song in catalog?"}
+    Catalog --> InCatalog
+    InCatalog -->|yes| Positives["Liked songs"]
+    InCatalog -->|no| Unmatched["Unmatched → reported"]
+    subgraph EngineA["Engine A — trained model"]
+        Positives --> AddNegatives["+ random 'dislikes'"]
+        AddNegatives --> TrainModel["Train logistic regression"]
+        TrainModel --> RankCatalog["Rank the catalog"]
+        TrainModel --> ReadWeights["Read weights → why"]
     end
-    CAT --> NEG
-    STEER[/"steer (optional)"/] --> PROMPT
-    subgraph EB["Engine B — Gemini (direct)"]
-        PL --> PROMPT["prompt = playlist + steer"]
-        PROMPT --> GEM["Gemini Flash<br/>strict JSON"]
-        GEM --> GROUND{"in catalog?"}
-        GROUND -->|yes| KEEP["keep + features"]
-        GROUND -->|no| DROPG["drop + report"]
+    Catalog --> AddNegatives
+    SteerText[/"steer text (optional)"/] --> BuildPrompt
+    subgraph EngineB["Engine B — Gemini (direct)"]
+        Playlist --> BuildPrompt["Build prompt"]
+        BuildPrompt --> Gemini["Gemini → structured JSON"]
+        Gemini --> Verify{"Suggestion in catalog?"}
+        Verify -->|yes| Keep["Keep + attach features"]
+        Verify -->|no| Drop["Drop + report (guardrail)"]
     end
-    CAT --> GROUND
-    RANKA --> UI["Streamlit UI<br/>A | B + agreement + eval"]
-    COEF --> UI
-    KEEP --> UI
+    Catalog --> Verify
+    RankCatalog --> UI["Streamlit app<br/>A vs B + agreement + eval"]
+    ReadWeights --> UI
+    Keep --> UI
 ```
 
 **How to read it:** the 114k dataset is loaded once into an ~80k unique-song **catalog** that
@@ -92,40 +92,136 @@ cp .env.example .env                 # paste your key into GEMINI_API_KEY
 streamlit run app.py
 ```
 
-In the app: choose a bundled example playlist (or upload a CSV from Spotify via
-[Exportify](https://exportify.net) or YouTube Music via Google Takeout) and press
+In the app: choose a bundled example playlist (or upload your own — see below) and press
 **Recommend ▶**. Run tests with `pytest`; run metrics with `python scripts/evaluate.py`.
 
-## Sample interactions
+### How to export your own playlist to CSV
 
-All outputs below are real. Engine A needs no API key.
+No login or API is needed — the app only reads the song **titles and artists** from the file.
 
-**Input 1 — a coherent hip-hop playlist** (`data/examples/hip_hop.csv`):
-```
-Matched 10/10 playlist songs to the catalog
-Taste profile: You lean danceable, studio-produced, loud.
-  0.974  Chup Chup - Wazir Patar;Roop Bhullar [hip-hop]   (danceable, fast-tempo, loud)
-  0.973  Ball If I Want To - DaBaby [hip-hop]             (danceable, rap-leaning, studio-produced)
-  0.963  Grrrls - Lizzo [hip-hop]                         (danceable, studio-produced)
-```
+- **YouTube Music:** go to [TuneMyMusic](https://www.tunemymusic.com/transfer/youtube-music-to-file), select Youtube Music -> log in with YTMusic account -> select your playlists -> choose "Export to file" -> pick CSV format -> export.
+- **Any other source:** a plain CSV with a title column and an artist column works too.
 
-**Input 2 — a chill acoustic playlist** (`data/examples/chill_acoustic.csv`) produces a
-completely different taste and picks:
-```
-Matched 7/10 playlist songs to the catalog (3 not found, skipped)
-Taste profile: You lean acoustic, vocal-forward, low-energy.
-  0.998  Clean White Noise - White Noise Sleep Sounds     (quiet, acoustic, low-energy)
-  0.996  Idomeneo, re di Creta - Mozart [classical]       (quiet, low-energy, acoustic)
+## Reproducible execution evidence
+
+Everything below is **real, unedited output**. Reproduce it in one command (no API key
+needed — it exercises the whole system offline):
+
+```bash
+python scripts/demo.py
 ```
 
-**Input 3 — a malformed upload** (guardrail): uploading a CSV with no title column, an empty
-file, or a playlist where nothing matches the catalog returns a clear message
-(*"No song titles found in the playlist."* / *"Need at least 2 playlist songs found in the
-catalog…"*) instead of crashing.
+The transcript demonstrates: **① end-to-end runs on 3 inputs**, **② the AI features'
+behavior** (Engine A trained-model taste + explanations), and **③ reliability/guardrail +
+evaluation** (matching guardrail, grounding guardrail, graceful fallback, input validation,
+held-out metrics).
 
-**Engine B** (with a key) returns picks like *"Bohemian Rhapsody — Queen · a classic rock
-anthem in the same era as your playlist"*, and reports drops:
-*"Gemini suggested 10, 2 not in catalog → removed."*
+```text
+Catalog loaded: 80,570 unique songs (full dataset)
+
+========================================================================
+INPUT: data/examples/hip_hop.csv
+========================================================================
+Playlist (10 songs): Without Me, The Real Slim Shady, HUMBLE. ...
+MATCH GUARDRAIL: Matched 10/10 playlist songs to the catalog
+ENGINE A taste profile: You lean danceable, studio-produced, loud.
+ENGINE A top 3 recommendations:
+  0.974  Chup Chup - Wazir Patar;Roop Bhullar [hip-hop]
+         why: Matches your taste for danceable, fast-tempo, loud.
+  0.973  Ball If I Want To - DaBaby [hip-hop]
+         why: Matches your taste for danceable, spoken-word / rap-leaning, studio-produced.
+  0.965  Colors - Stella Jang [k-pop]
+         why: Matches your taste for spoken-word / rap-leaning, fast-tempo, low-energy.
+EVAL (held-out): ROC-AUC=0.933  precision@10=0.000
+
+========================================================================
+INPUT: data/examples/chill_acoustic.csv
+========================================================================
+Playlist (10 songs): Skinny Love, Holocene, The Night We Met ...
+MATCH GUARDRAIL: Matched 7/10 playlist songs to the catalog (3 not found, skipped)
+  dropped (not in catalog): Banana Pancakes, Better Together, Landslide
+ENGINE A taste profile: You lean melodic, vocal-forward, acoustic.
+ENGINE A top 3 recommendations:
+  0.978  I'm with You - Vance Joy [folk]
+         why: Matches your taste for vocal-forward, acoustic, melodic.
+  0.977  Nee Aara - Red Cable Sessions - When Chai Met Toast [folk]
+         why: Matches your taste for melodic, vocal-forward, acoustic.
+  0.969  Jupiter - Flower Face [folk]
+         why: Matches your taste for acoustic, moody, melodic.
+EVAL (held-out): ROC-AUC=0.925  precision@10=0.000
+
+========================================================================
+INPUT: data/examples/pop_hits.csv
+========================================================================
+Playlist (10 songs): Bohemian Rhapsody, Levitating, Blinding Lights ...
+MATCH GUARDRAIL: Matched 9/10 playlist songs to the catalog (1 not found, skipped)
+  dropped (not in catalog): Viva La Vida
+ENGINE A taste profile: You lean loud, fast-tempo, low-energy.
+ENGINE A top 3 recommendations:
+  0.979  Blue Eyes - Yo Yo Honey Singh [pop]
+         why: Matches your taste for fast-tempo, studio-produced, danceable.
+  0.973  Colors - Stella Jang [k-pop]
+         why: Matches your taste for fast-tempo, spoken-word / rap-leaning, low-energy.
+  0.972  Something Bout That Feeling - Devin Kennedy [electro]
+         why: Matches your taste for fast-tempo, low-energy, studio-produced.
+EVAL (held-out): ROC-AUC=0.850  precision@10=0.000
+
+========================================================================
+RELIABILITY: Engine B grounding guardrail
+========================================================================
+Simulated LLM output — 4 songs (2 real, 2 fabricated):
+  - Blinding Lights by The Weeknd
+  - HUMBLE. by Kendrick Lamar
+  - Imaginary Song 9000 by Nonexistent Band
+  - Totally Fake Track by Nobody At All
+GUARDRAIL: Gemini suggested 4, 2 not in catalog -> removed (2 kept)
+  KEPT:    Blinding Lights, HUMBLE.
+  DROPPED: Imaginary Song 9000, Totally Fake Track
+
+========================================================================
+RELIABILITY: Engine B graceful fallback (simulating no API key)
+========================================================================
+Engine B enabled: False
+suggest() -> disabled=True, error='GEMINI_API_KEY not set (Engine B disabled).'
+(App still works on Engine A when Engine B is disabled.)
+
+========================================================================
+RELIABILITY: input validation
+========================================================================
+  empty file (header only): rejected -> The playlist file is empty.
+  rows present but titles blank: rejected -> No song titles found in the playlist.
+```
+
+**How to read this evidence:**
+- **End-to-end, 3 inputs** — each `INPUT` block runs the full pipeline (parse → match →
+  train Engine A → recommend → evaluate). The three playlists yield three *different* taste
+  profiles and recommendation sets, proving the system responds to its input.
+- **AI feature behavior** — Engine A's `taste profile` and per-song `why` are read straight
+  from the trained model's coefficients (its explainability differentiator).
+- **Guardrails & evaluation** — the `MATCH GUARDRAIL` reports unmatched songs; the
+  `grounding guardrail` drops the 2 fabricated songs and keeps the 2 real ones; the fallback
+  cleanly disables Engine B with no key; input validation rejects bad files with clear
+  messages; `EVAL` shows held-out ROC-AUC (0.93 / 0.93 / 0.85). Reproduce metrics with
+  `python scripts/evaluate.py`.
+
+### Engine B — real live Gemini output
+
+With a `GEMINI_API_KEY` set, Engine B makes a real `gemini-3.6-flash` call. Actual output for
+the pop playlist (reasons draw on era/scene knowledge no audio model has; 5 real-but-not-in-
+catalog songs are dropped by the guardrail):
+
+```text
+DROP REPORT: Gemini suggested 10, 5 not in catalog -> removed (5 kept)
+
+KEPT:
+  Take On Me - a-ha       — its 80s synth-pop rhythm inspired the retro sound of Blinding Lights.
+  Say So - Doja Cat       — disco groove matching the danceable vibe of Levitating.
+  Mr. Brightside - The Killers — the same soaring arena-rock chorus as Viva La Vida.
+  (+ Wake Me Up - Avicii, Pompeii - Bastille)
+
+DROPPED (real songs, not in catalog): Royals - Lorde, Starman - David Bowie, Stay With Me - Sam Smith, ...
+```
+
 
 ## Design decisions & trade-offs
 
@@ -159,9 +255,9 @@ anthem in the same era as your playlist"*, and reports drops:
   Engine A's held-out ROC-AUC fell to ~0.57 — an audio-only model can't rank songs that share
   no audio profile. I also learned metric choice matters: precision@k looked like total
   failure (≈0) purely because it's saturated by an 80k catalog, while ROC-AUC showed the
-  ranking was actually strong. See [`EVALUATION.md`](EVALUATION.md).
-- **Not yet tested:** the live Gemini round-trip (no key available at build time); its
-  non-API logic is fully unit-tested.
+  ranking was actually strong.
+- **Engine B live call verified:** a real `gemini-3.6-flash` request returns grounded
+  suggestions (see the live output above); its guardrail and no-key fallback are also unit-tested.
 
 ## Reflection
 
@@ -170,21 +266,3 @@ plumbing and the guardrails around it (matching messy playlist data to a catalog
 structured output, verifying what an LLM claims). My graded responsible-AI reflection — how I
 collaborated with AI, one helpful and one flawed AI suggestion, and the system's limitations —
 is in **[`model_card.md`](model_card.md)**.
-
-## Project structure
-
-```
-app.py                     Streamlit UI
-architecture.mmd           Mermaid architecture diagram
-scripts/download_data.py   fetch 114k dataset + build bundled sample
-scripts/evaluate.py        evaluation harness
-src/data_loader.py         load/normalize catalog + fuzzy-match helpers
-src/playlist.py            parse uploaded playlist + match to catalog
-src/taste_model.py         Engine A (logistic regression + explainability)
-src/llm_suggester.py       Engine B (Gemini + grounding guardrail)
-src/explain.py             natural-language "why" strings
-src/recommender.py, main.py  legacy rule-based baseline (kept)
-data/sample_tracks.csv     bundled ~1,900-song catalog
-data/examples/             example playlists
-tests/                     19 pytest tests
-```
