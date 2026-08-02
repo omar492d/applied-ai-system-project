@@ -1,3 +1,9 @@
 pandas
 pytest
 streamlit
+scikit-learn
+numpy
+rapidfuzz
+google-genai
+python-dotenv
+huggingface-hub

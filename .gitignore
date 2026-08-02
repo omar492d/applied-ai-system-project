@@ -13,3 +13,9 @@ venv/
 
 # Pytest cache
 .pytest_cache/
+
+# Secrets
+.env
+
+# Large downloaded dataset (regenerate with scripts/download_data.py)
+data/spotify_tracks.csv
